@@ -1,5 +1,5 @@
 use crate::cpu::instructions::{
-    AddInstruction, ClearScreenInstruction, DecodeError, DecodeFn, Instruction, SetIndexInstruction, SetInstruction, decode_as,
+    AddInstruction, ClearScreenInstruction, DecodeError, DecodeFn, DrawInstruction, Instruction, SetIndexInstruction, SetInstruction, decode_as,
 };
 
 pub struct Decoder {
@@ -27,6 +27,7 @@ impl Default for Decoder {
                 decode_as::<SetInstruction>,
                 decode_as::<AddInstruction>,
                 decode_as::<SetIndexInstruction>,
+                decode_as::<DrawInstruction>,
             ],
         }
     }
