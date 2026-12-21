@@ -16,6 +16,10 @@ Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/ag
 
 Before finishing or committing, run `.githooks/pre-commit` (fmt, clippy `-D warnings`, tests). Enable it once per clone with `git config core.hooksPath .githooks`.
 
+## Dependency sources
+
+Read a dependency's source in `~/.cargo/registry/src/*/<crate>-<version>/` to answer questions about its API (for example raylib audio).
+
 ## Adding an instruction
 
 Implement `TryFrom<u16>` and `Instruction` in `src/cpu/instructions.rs`, register it in `Decoder::default` (`src/cpu/decoder.rs`), and add its opcode to the test there.
