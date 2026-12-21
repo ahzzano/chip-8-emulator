@@ -1,13 +1,19 @@
 use std::ops::Add;
 
 use crate::{
-    cpu::{self, CPUError, CPURegister, DISPLAY_HEIGHT, DISPLAY_WIDTH},
+    cpu::{self, CPUError, CPURegister, CPUTimer, DISPLAY_HEIGHT, DISPLAY_WIDTH},
     types::Bitmap8,
 };
 
 #[derive(Debug)]
 pub enum DecodeError {
     UnknownOpcode(u16),
+}
+
+impl From<DecodeError> for CPUError {
+    fn from(e: DecodeError) -> Self {
+        CPUError::DecoderError(e)
+    }
 }
 
 // Chip 8
@@ -53,11 +59,44 @@ pub struct SubroutineInstruction {
 
 pub struct ReturnInstruction;
 
+pub struct SetTimerInstruction {
+    timer: CPUTimer,
+    value: CPURegister,
+}
+
+pub struct SetRegisterFromDelayInstruction {
+    target: CPURegister,
+}
+
 // Instruction Implementations
 impl Instruction for ClearScreenInstruction {
     fn execute(&self, ctx: &mut cpu::Context) -> Result<(), cpu::CPUError> {
         ctx.state.display = [[false; DISPLAY_WIDTH]; DISPLAY_HEIGHT];
         Ok(())
+    }
+}
+
+// FX07 => Set VX to Delay Timer
+impl Instruction for SetRegisterFromDelayInstruction {
+    fn execute(&self, ctx: &mut cpu::Context) -> Result<(), cpu::CPUError> {
+        ctx.state.v[self.target.get() as usize] = ctx.state.delay_timer;
+        Ok(())
+    }
+}
+
+// FX15 (FX18) => Set Delay (Sound) Timer to VX
+impl Instruction for SetTimerInstruction {
+    fn execute(&self, ctx: &mut cpu::Context) -> Result<(), cpu::CPUError> {
+        match self.timer {
+            CPUTimer::SoundTimer => {
+                ctx.state.sound_timer = ctx.state.v[self.value.get() as usize];
+                Ok(())
+            }
+            CPUTimer::DelayTimer => {
+                ctx.state.delay_timer = ctx.state.v[self.value.get() as usize];
+                Ok(())
+            }
+        }
     }
 }
 
@@ -274,6 +313,39 @@ impl TryFrom<u16> for DrawInstruction {
             y_register,
             rows: (value & 0xF) as u8,
         })
+    }
+}
+
+// FX15 / FX18: set delay / sound timer from VX
+impl TryFrom<u16> for SetTimerInstruction {
+    type Error = DecodeError;
+
+    fn try_from(value: u16) -> Result<Self, Self::Error> {
+        let timer = match value & 0xF0FF {
+            0xF015 => CPUTimer::DelayTimer,
+            0xF018 => CPUTimer::SoundTimer,
+            _ => return Err(DecodeError::UnknownOpcode(value)),
+        };
+        let register = CPURegister::new(((value >> 8) & 0xF) as u8)
+            .map_err(|_| DecodeError::UnknownOpcode(value))?;
+        Ok(SetTimerInstruction {
+            timer,
+            value: register,
+        })
+    }
+}
+
+// FX07: VX = delay timer
+impl TryFrom<u16> for SetRegisterFromDelayInstruction {
+    type Error = DecodeError;
+
+    fn try_from(value: u16) -> Result<Self, Self::Error> {
+        if value & 0xF0FF != 0xF007 {
+            return Err(DecodeError::UnknownOpcode(value));
+        }
+        let target = CPURegister::new(((value >> 8) & 0xF) as u8)
+            .map_err(|_| DecodeError::UnknownOpcode(value))?;
+        Ok(SetRegisterFromDelayInstruction { target })
     }
 }
 
@@ -536,5 +608,49 @@ mod tests {
             .unwrap();
         ReturnInstruction.execute(&mut cpu.context()).unwrap();
         assert_eq!(cpu.context().state.pc, 0x202);
+    }
+
+    #[test]
+    fn set_timer_decodes_fx15_and_fx18() {
+        let delay = SetTimerInstruction::try_from(0xF315).unwrap();
+        assert!(matches!(delay.timer, CPUTimer::DelayTimer));
+        assert_eq!(delay.value.get(), 0x3);
+
+        let sound = SetTimerInstruction::try_from(0xFA18).unwrap();
+        assert!(matches!(sound.timer, CPUTimer::SoundTimer));
+        assert_eq!(sound.value.get(), 0xA);
+
+        assert!(SetTimerInstruction::try_from(0xF307).is_err());
+        assert!(SetTimerInstruction::try_from(0xE315).is_err());
+    }
+
+    #[test]
+    fn set_timer_executes() {
+        let mut cpu = cpu::CPU::new();
+        cpu.context().state.v[0x3] = 0x20;
+        cpu.context().state.v[0x4] = 0x07;
+        SetTimerInstruction::try_from(0xF315)
+            .unwrap()
+            .execute(&mut cpu.context())
+            .unwrap();
+        SetTimerInstruction::try_from(0xF418)
+            .unwrap()
+            .execute(&mut cpu.context())
+            .unwrap();
+        assert_eq!(cpu.context().state.delay_timer, 0x20);
+        assert_eq!(cpu.context().state.sound_timer, 0x07);
+    }
+
+    #[test]
+    fn set_register_from_delay_decodes_and_executes() {
+        let get = SetRegisterFromDelayInstruction::try_from(0xF207).unwrap();
+        assert_eq!(get.target.get(), 0x2);
+        assert!(SetRegisterFromDelayInstruction::try_from(0xF215).is_err());
+        assert!(SetRegisterFromDelayInstruction::try_from(0xE207).is_err());
+
+        let mut cpu = cpu::CPU::new();
+        cpu.context().state.delay_timer = 0x55;
+        get.execute(&mut cpu.context()).unwrap();
+        assert_eq!(cpu.context().state.v[0x2], 0x55);
     }
 }

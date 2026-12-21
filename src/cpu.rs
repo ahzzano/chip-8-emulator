@@ -14,6 +14,14 @@ pub const DISPLAY_HEIGHT: usize = 32;
 pub enum CPUError {
     DivisionByZero,
     StackUnderflow,
+    DecoderError(DecodeError),
+    PCOutOfBounds,
+    LoadError,
+}
+
+pub enum CPUTimer {
+    SoundTimer,
+    DelayTimer,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -41,6 +49,8 @@ pub struct CPUState {
     pub i: u16,
     pub v: [u8; 16],
     pub memory: [u8; MEMORY_SIZE],
+    pub delay_timer: u8,
+    pub sound_timer: u8,
     /// Row-major, `true` = pixel on.
     pub display: [[bool; DISPLAY_WIDTH]; DISPLAY_HEIGHT],
 }
@@ -65,6 +75,8 @@ impl CPU {
                 pc: PROGRAM_START,
                 i: 0,
                 v: [0; 16],
+                delay_timer: 0,
+                sound_timer: 0,
                 memory: [0; MEMORY_SIZE],
                 display: [[false; DISPLAY_WIDTH]; DISPLAY_HEIGHT],
             },
@@ -78,19 +90,42 @@ impl CPU {
         }
     }
 
-    pub fn fetch(&self) -> u16 {
+    fn fetch(&self) -> Result<u16, CPUError> {
+        if self.state.pc as usize + 2 > MEMORY_SIZE {
+            return Err(CPUError::PCOutOfBounds);
+        }
+
         let high = self.state.memory[self.state.pc as usize];
         let low = self.state.memory[(self.state.pc + 1) as usize];
 
-        u16::from_le_bytes([low, high])
+        Ok(u16::from_le_bytes([low, high]))
     }
 
-    pub fn decode(&self, value: u16) -> Result<Box<dyn Instruction>, DecodeError> {
+    pub fn load_rom(&mut self, file: &[u8]) -> Result<(), CPUError> {
+        let n = PROGRAM_START as usize;
+        self.state.memory[n..n + file.len()].copy_from_slice(file);
+        Ok(())
+    }
+
+    fn decode(&self, value: u16) -> Result<Box<dyn Instruction>, DecodeError> {
         self.decoder.decode(value)
     }
 
-    pub fn execute(&mut self, instruction: Box<dyn Instruction>) -> Result<(), CPUError> {
+    fn execute(&mut self, instruction: Box<dyn Instruction>) -> Result<(), CPUError> {
         instruction.execute(&mut self.context())
+    }
+
+    pub fn step(&mut self) -> Result<(), CPUError> {
+        let op = self.fetch()?;
+        self.state.pc += 2;
+        let instruction = self.decode(op)?;
+        self.execute(instruction)
+    }
+
+    pub fn tick_timers(&mut self) -> Result<(), CPUError> {
+        self.state.delay_timer = self.state.delay_timer.saturating_sub(1);
+        self.state.sound_timer = self.state.sound_timer.saturating_sub(1);
+        Ok(())
     }
 }
 
@@ -103,6 +138,93 @@ impl Default for CPU {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{CYCLES_PER_TICK, run_frame};
+
+    /// `7001` (V0 += 1) filling memory from the program start, so every step is
+    /// valid and observable whether or not PC advances.
+    fn cpu_with_add_program() -> CPU {
+        let mut cpu = CPU::new();
+        for addr in (PROGRAM_START as usize..PROGRAM_START as usize + 64).step_by(2) {
+            cpu.state.memory[addr] = 0x70;
+            cpu.state.memory[addr + 1] = 0x01;
+        }
+        cpu
+    }
+
+    #[test]
+    fn new_cpu_timers_start_at_zero() {
+        let cpu = CPU::new();
+        assert_eq!((cpu.state.delay_timer, cpu.state.sound_timer), (0, 0));
+    }
+
+    #[test]
+    fn step_advances_pc_by_two() {
+        let mut cpu = cpu_with_add_program();
+        cpu.step().expect("step runs");
+        assert_eq!(cpu.state.pc, PROGRAM_START + 2);
+    }
+
+    #[test]
+    fn step_jump_overrides_pc_advance() {
+        let mut cpu = CPU::new();
+        cpu.state.memory[PROGRAM_START as usize] = 0x13; // 1300: jump to 0x300
+        cpu.state.memory[PROGRAM_START as usize + 1] = 0x00;
+        cpu.step().expect("step runs");
+        assert_eq!(cpu.state.pc, 0x300);
+    }
+
+    #[test]
+    fn step_call_pushes_next_instruction_address() {
+        let mut cpu = CPU::new();
+        cpu.state.memory[PROGRAM_START as usize] = 0x23; // 2300: call 0x300
+        cpu.state.memory[PROGRAM_START as usize + 1] = 0x00;
+        cpu.step().expect("step runs");
+        assert_eq!(cpu.state.stack, vec![PROGRAM_START + 2]);
+    }
+
+    #[test]
+    fn frame_decrements_timers_once() {
+        let mut cpu = cpu_with_add_program();
+        cpu.state.delay_timer = 5;
+        cpu.state.sound_timer = 9;
+        run_frame(&mut cpu).expect("frame runs");
+        assert_eq!((cpu.state.delay_timer, cpu.state.sound_timer), (4, 8));
+    }
+
+    #[test]
+    fn timers_stop_at_zero() {
+        let mut cpu = cpu_with_add_program();
+        cpu.state.delay_timer = 0;
+        cpu.state.sound_timer = 0;
+        run_frame(&mut cpu).expect("frame runs");
+        assert_eq!((cpu.state.delay_timer, cpu.state.sound_timer), (0, 0));
+    }
+
+    #[test]
+    fn timers_are_independent() {
+        let mut cpu = cpu_with_add_program();
+        cpu.state.delay_timer = 3;
+        cpu.state.sound_timer = 1;
+        run_frame(&mut cpu).expect("frame runs");
+        run_frame(&mut cpu).expect("frame runs");
+        assert_eq!((cpu.state.delay_timer, cpu.state.sound_timer), (1, 0));
+    }
+
+    #[test]
+    fn frame_runs_exactly_cycles_per_tick_steps() {
+        let mut cpu = cpu_with_add_program();
+        run_frame(&mut cpu).expect("frame runs");
+        assert_eq!(cpu.state.v[0] as u32, CYCLES_PER_TICK);
+    }
+
+    #[test]
+    fn frame_error_propagates_and_skips_timer_tick() {
+        let mut cpu = CPU::new(); // blank memory: 0x0000 is not a valid opcode
+        cpu.state.delay_timer = 5;
+        cpu.state.sound_timer = 5;
+        assert!(run_frame(&mut cpu).is_err());
+        assert_eq!((cpu.state.delay_timer, cpu.state.sound_timer), (5, 5));
+    }
 
     #[test]
     fn context_mutates_cpu_state() {

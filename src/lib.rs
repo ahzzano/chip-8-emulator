@@ -1,18 +1,17 @@
 pub mod cpu;
 pub mod types;
 
-use cpu::{CPUError, instructions::DecodeError};
+use std::{
+    thread::sleep,
+    time::{Duration, Instant},
+};
+
+use cpu::{CPU, CPUError, instructions::DecodeError};
 
 #[derive(Debug)]
 pub enum RunError {
     Decode(DecodeError),
     Cpu(CPUError),
-}
-
-impl From<DecodeError> for RunError {
-    fn from(e: DecodeError) -> Self {
-        Self::Decode(e)
-    }
 }
 
 impl From<CPUError> for RunError {
@@ -21,12 +20,24 @@ impl From<CPUError> for RunError {
     }
 }
 
+const CYCLES_PER_TICK: u32 = 10;
+const TICK: Duration = Duration::from_nanos(1_000_000_000 / 60);
+
+pub fn run_frame(cpu: &mut CPU) -> Result<(), CPUError> {
+    for _ in 0..CYCLES_PER_TICK {
+        cpu.step()?;
+    }
+    let _ = cpu.tick_timers();
+    Ok(())
+}
+
 pub fn run() -> Result<(), RunError> {
     let mut cpu = cpu::CPU::new();
+    let _ = cpu.load_rom(&[0x12, 0x00]);
+
     loop {
-        // fetch, decode, exec loop
-        let pc = cpu.fetch();
-        let instruction = cpu.decode(pc)?;
-        cpu.execute(instruction)?;
+        let start = Instant::now();
+        run_frame(&mut cpu)?;
+        sleep(TICK.saturating_sub(start.elapsed()));
     }
 }
