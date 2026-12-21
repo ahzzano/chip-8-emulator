@@ -1,8 +1,8 @@
 use crate::cpu::instructions::{
-    AddInstruction, ArithmeticInstruction, ClearScreenInstruction, ConditionalSkipInstruction,
-    DecodeError, DecodeFn, DrawInstruction, Instruction, JumpInstruction, MemoryInstruction,
-    ReturnInstruction, SetIndexInstruction, SetInstruction, SetRegisterFromDelayInstruction,
-    SetTimerInstruction, SubroutineInstruction, decode_as,
+    AddInstruction, ArithmeticInstruction, BCDInstruction, ClearScreenInstruction,
+    ConditionalSkipInstruction, DecodeError, DecodeFn, DrawInstruction, Instruction,
+    JumpInstruction, MemoryInstruction, ReturnInstruction, SetIndexInstruction, SetInstruction,
+    SetRegisterFromDelayInstruction, SetTimerInstruction, SubroutineInstruction, decode_as,
 };
 
 pub struct Decoder {
@@ -39,6 +39,7 @@ impl Default for Decoder {
                 decode_as::<ConditionalSkipInstruction>,
                 decode_as::<ArithmeticInstruction>,
                 decode_as::<MemoryInstruction>,
+                decode_as::<BCDInstruction>,
             ],
         }
     }
@@ -54,7 +55,7 @@ mod tests {
         let decoder = Decoder::default();
         for op in [
             0x00E0, 0x00EE, 0x1234, 0x2234, 0x6A42, 0x7A42, 0xA123, 0xD123, 0xF307, 0xF315, 0xF318,
-            0x3142, 0x4142, 0x5120, 0x9120, 0x8124, 0xF255, 0xF365,
+            0x3142, 0x4142, 0x5120, 0x9120, 0x8124, 0xF255, 0xF365, 0xF333,
         ] {
             assert!(
                 decoder.decode(op).is_ok(),
