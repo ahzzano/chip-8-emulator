@@ -9,3 +9,4 @@ raylib = "6.0.0"
 
 [lints.clippy]
 unwrap_used = "deny"
+todo = "deny"

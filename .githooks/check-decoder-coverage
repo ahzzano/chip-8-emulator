@@ -1,0 +1,10 @@
+#!/bin/sh
+# Every `impl Instruction for X` must be registered as `decode_as::<X>` in the default decoder.
+status=0
+for name in $(sed -n 's/^impl Instruction for \([A-Za-z0-9_]*\).*/\1/p' src/cpu/instructions.rs); do
+    if ! grep -q "decode_as::<$name>" src/cpu/decoder.rs; then
+        echo "decoder: $name implements Instruction but is not registered in Decoder::default" >&2
+        status=1
+    fi
+done
+exit $status
