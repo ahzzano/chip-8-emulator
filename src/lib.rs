@@ -11,7 +11,9 @@ use std::{
 
 use cpu::{CPU, CPUError};
 
-use backend::{Graphics, Input, raylib::RaylibBackend};
+use backend::raylib::RaylibBackend;
+
+use crate::backend::Backend;
 
 #[derive(Debug)]
 pub enum RunError {
@@ -25,54 +27,79 @@ impl From<CPUError> for RunError {
     }
 }
 
+pub struct Emulator<B: Backend> {
+    cycles_per_tick: u32,
+    tick: Duration,
+    backend: B,
+    cpu: CPU,
+}
+
+impl Emulator<RaylibBackend> {
+    pub fn new() -> Result<Self, RunError> {
+        let args: Vec<String> = env::args().collect();
+        let file_path = match args.get(1) {
+            Some(path) => path,
+            None => {
+                eprintln!("Usage: {} <file_path>", args[0]);
+                process::exit(1);
+            }
+        };
+
+        let bytes: Vec<u8> = fs::read(file_path.as_str()).map_err(RunError::FileError)?;
+
+        let mut cpu = cpu::CPU::new();
+        let _ = cpu.load_program(&bytes);
+
+        let backend = RaylibBackend::new();
+
+        Ok(Self {
+            cycles_per_tick: CYCLES_PER_TICK,
+            tick: TICK,
+            cpu,
+            backend,
+        })
+    }
+}
+
+impl<B: Backend> Emulator<B> {
+    pub fn run_frame(&mut self) -> Result<(), CPUError> {
+        let keypad = self.backend.get_input();
+        for _ in 0..self.cycles_per_tick {
+            self.cpu.step(&keypad)?;
+        }
+        let _ = self.cpu.tick_timers();
+        Ok(())
+    }
+
+    pub fn run_loop(&mut self) {
+        let mut halted = false;
+        while !self.backend.should_close() {
+            let start = Instant::now();
+            if !halted && let Err(e) = self.run_frame() {
+                eprintln!("CPU halted: {e:?}");
+                halted = true;
+            }
+            self.backend.render(self.cpu.state());
+            sleep(self.tick.saturating_sub(start.elapsed()));
+        }
+    }
+}
+
 const CYCLES_PER_TICK: u32 = 10;
 const TICK: Duration = Duration::from_nanos(1_000_000_000 / 60);
 
 pub fn run_frame(cpu: &mut CPU) -> Result<(), CPUError> {
     for _ in 0..CYCLES_PER_TICK {
-        cpu.step()?;
+        cpu.step(&[false; 16])?;
     }
     let _ = cpu.tick_timers();
-    Ok(())
-}
-
-pub fn run_loop<B: Graphics + Input>(cpu: &mut CPU, backend: &mut B) {
-    let mut halted = false;
-    while !backend.should_close() {
-        let start = Instant::now();
-        if !halted && let Err(e) = run_frame(cpu) {
-            eprintln!("CPU halted: {e:?}");
-            halted = true;
-        }
-        backend.render(cpu.state());
-        sleep(TICK.saturating_sub(start.elapsed()));
-    }
-}
-
-pub fn run() -> Result<(), RunError> {
-    let args: Vec<String> = env::args().collect();
-    let file_path = match args.get(1) {
-        Some(path) => path,
-        None => {
-            eprintln!("Usage: {} <file_path>", args[0]);
-            process::exit(1);
-        }
-    };
-
-    let bytes: Vec<u8> = fs::read(file_path.as_str()).map_err(RunError::FileError)?;
-
-    let mut cpu = cpu::CPU::new();
-    let _ = cpu.load_program(&bytes);
-
-    let mut backend = RaylibBackend::new();
-    run_loop(&mut cpu, &mut backend);
-
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::backend::{Graphics, Input, Keypad};
     use crate::cpu::CPUState;
 
     /// Reports closed after `frames` renders and records V0 at each render.
@@ -102,6 +129,21 @@ mod tests {
         }
     }
 
+    impl Keypad for FakeBackend {
+        fn get_input(&self) -> [bool; 16] {
+            [false; 16]
+        }
+    }
+
+    fn emulator(cpu: CPU, backend: FakeBackend) -> Emulator<FakeBackend> {
+        Emulator {
+            cycles_per_tick: CYCLES_PER_TICK,
+            tick: TICK,
+            backend,
+            cpu,
+        }
+    }
+
     /// 64 copies of `7001` (V0 += 1): valid for several frames of steps.
     fn cpu_with_add_program() -> CPU {
         let mut cpu = CPU::new();
@@ -112,28 +154,25 @@ mod tests {
 
     #[test]
     fn loop_renders_once_per_frame_until_close() {
-        let mut cpu = cpu_with_add_program();
-        let mut backend = FakeBackend::closing_after(3);
-        run_loop(&mut cpu, &mut backend);
-        assert_eq!(backend.v0_per_render.len(), 3);
+        let mut emu = emulator(cpu_with_add_program(), FakeBackend::closing_after(3));
+        emu.run_loop();
+        assert_eq!(emu.backend.v0_per_render.len(), 3);
     }
 
     #[test]
     fn loop_does_not_render_when_closed_from_start() {
-        let mut cpu = cpu_with_add_program();
-        let mut backend = FakeBackend::closing_after(0);
-        run_loop(&mut cpu, &mut backend);
-        assert!(backend.v0_per_render.is_empty());
+        let mut emu = emulator(cpu_with_add_program(), FakeBackend::closing_after(0));
+        emu.run_loop();
+        assert!(emu.backend.v0_per_render.is_empty());
     }
 
     #[test]
     fn loop_shows_state_after_each_frame_of_steps() {
-        let mut cpu = cpu_with_add_program();
-        let mut backend = FakeBackend::closing_after(3);
-        run_loop(&mut cpu, &mut backend);
+        let mut emu = emulator(cpu_with_add_program(), FakeBackend::closing_after(3));
+        emu.run_loop();
         let per_frame = CYCLES_PER_TICK as u8;
         assert_eq!(
-            backend.v0_per_render,
+            emu.backend.v0_per_render,
             vec![per_frame, per_frame * 2, per_frame * 3]
         );
     }
@@ -143,8 +182,8 @@ mod tests {
         // Zeroed memory after the program decodes to an unknown opcode.
         let mut cpu = CPU::new();
         cpu.load_program(&[0x70, 0x01]).expect("program fits");
-        let mut backend = FakeBackend::closing_after(3);
-        run_loop(&mut cpu, &mut backend);
-        assert_eq!(backend.v0_per_render, vec![1, 1, 1]);
+        let mut emu = emulator(cpu, FakeBackend::closing_after(3));
+        emu.run_loop();
+        assert_eq!(emu.backend.v0_per_render, vec![1, 1, 1]);
     }
 }

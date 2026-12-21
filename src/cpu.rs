@@ -90,6 +90,14 @@ pub struct CPUState {
 /// Mutable view of the CPU's state, handed to instructions.
 pub struct Context<'a> {
     pub state: &'a mut CPUState,
+    pub keypad_state: &'a [bool; 16],
+}
+
+impl<'a> Context<'a> {
+    pub fn with_keypad_state(&mut self, keypad: &'a [bool; 16]) -> &mut Self {
+        self.keypad_state = keypad;
+        self
+    }
 }
 
 pub struct CPU {
@@ -119,9 +127,10 @@ impl CPU {
     }
 
     /// Borrows the CPU's state; the CPU is usable again once the Context is dropped.
-    pub fn context(&mut self) -> Context<'_> {
+    pub fn context<'a>(&'a mut self) -> Context<'a> {
         Context {
             state: &mut self.state,
+            keypad_state: &[false; 16],
         }
     }
 
@@ -151,15 +160,19 @@ impl CPU {
         self.decoder.decode(value)
     }
 
-    fn execute(&mut self, instruction: Box<dyn Instruction>) -> Result<(), CPUError> {
-        instruction.execute(&mut self.context())
+    fn execute(
+        &mut self,
+        instruction: Box<dyn Instruction>,
+        keypad: &[bool; 16],
+    ) -> Result<(), CPUError> {
+        instruction.execute(self.context().with_keypad_state(keypad))
     }
 
-    pub fn step(&mut self) -> Result<(), CPUError> {
+    pub fn step(&mut self, keypad: &[bool; 16]) -> Result<(), CPUError> {
         let op = self.fetch()?;
         self.state.pc += 2;
         let instruction = self.decode(op)?;
-        self.execute(instruction)
+        self.execute(instruction, keypad)
     }
 
     pub fn tick_timers(&mut self) -> Result<(), CPUError> {
@@ -200,7 +213,7 @@ mod tests {
     #[test]
     fn step_advances_pc_by_two() {
         let mut cpu = cpu_with_add_program();
-        cpu.step().expect("step runs");
+        cpu.step(&[false; 16]).expect("step runs");
         assert_eq!(cpu.state.pc, PROGRAM_START + 2);
     }
 
@@ -209,7 +222,7 @@ mod tests {
         let mut cpu = CPU::new();
         cpu.state.memory[PROGRAM_START as usize] = 0x13; // 1300: jump to 0x300
         cpu.state.memory[PROGRAM_START as usize + 1] = 0x00;
-        cpu.step().expect("step runs");
+        cpu.step(&[false; 16]).expect("step runs");
         assert_eq!(cpu.state.pc, 0x300);
     }
 
@@ -218,7 +231,7 @@ mod tests {
         let mut cpu = CPU::new();
         cpu.state.memory[PROGRAM_START as usize] = 0x23; // 2300: call 0x300
         cpu.state.memory[PROGRAM_START as usize + 1] = 0x00;
-        cpu.step().expect("step runs");
+        cpu.step(&[false; 16]).expect("step runs");
         assert_eq!(cpu.state.stack, vec![PROGRAM_START + 2]);
     }
 
