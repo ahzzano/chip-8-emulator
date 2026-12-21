@@ -1,4 +1,5 @@
 pub mod cpu;
+pub mod graphics;
 pub mod types;
 
 use std::{
@@ -7,6 +8,8 @@ use std::{
 };
 
 use cpu::{CPU, CPUError, instructions::DecodeError};
+
+use crate::graphics::Graphics;
 
 #[derive(Debug)]
 pub enum RunError {
@@ -35,9 +38,14 @@ pub fn run() -> Result<(), RunError> {
     let mut cpu = cpu::CPU::new();
     let _ = cpu.load_rom(&[0x12, 0x00]);
 
-    loop {
+    let mut gfx = Graphics::new();
+
+    while !gfx.should_close() {
         let start = Instant::now();
         run_frame(&mut cpu)?;
+        gfx.render(cpu.context());
         sleep(TICK.saturating_sub(start.elapsed()));
     }
+
+    Ok(())
 }
