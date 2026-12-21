@@ -1,7 +1,11 @@
-use ::raylib::{RaylibHandle, RaylibThread, drawing::RaylibDraw, ffi::Color};
+use ::raylib::{
+    RaylibHandle, RaylibThread,
+    drawing::RaylibDraw,
+    ffi::{Color, KeyboardKey},
+};
 
 use super::{Graphics, Input};
-use crate::cpu::CPUState;
+use crate::{backend::Keypad, cpu::CPUState};
 
 const PIXEL_SIZE: i32 = 10;
 
@@ -50,5 +54,32 @@ impl Graphics for RaylibBackend {
 impl Input for RaylibBackend {
     fn should_close(&self) -> bool {
         self.rl.window_should_close()
+    }
+}
+
+/// Physical key for each CHIP-8 key, indexed by CHIP-8 key value (0x0-0xF).
+/// Layout: 1234 / QWER / ASDF / ZXCV maps to 123C / 456D / 789E / A0BF.
+const KEY_MAP: [KeyboardKey; 16] = [
+    KeyboardKey::KEY_X,     // 0
+    KeyboardKey::KEY_ONE,   // 1
+    KeyboardKey::KEY_TWO,   // 2
+    KeyboardKey::KEY_THREE, // 3
+    KeyboardKey::KEY_Q,     // 4
+    KeyboardKey::KEY_W,     // 5
+    KeyboardKey::KEY_E,     // 6
+    KeyboardKey::KEY_A,     // 7
+    KeyboardKey::KEY_S,     // 8
+    KeyboardKey::KEY_D,     // 9
+    KeyboardKey::KEY_Z,     // A
+    KeyboardKey::KEY_C,     // B
+    KeyboardKey::KEY_FOUR,  // C
+    KeyboardKey::KEY_R,     // D
+    KeyboardKey::KEY_F,     // E
+    KeyboardKey::KEY_V,     // F
+];
+
+impl Keypad for RaylibBackend {
+    fn get_input(&self) -> [bool; 16] {
+        KEY_MAP.map(|key| self.rl.is_key_down(key))
     }
 }
