@@ -1,3 +1,5 @@
+use chip_8_emulator;
+
 fn main() {
-    println!("Hello, world!");
+    chip_8_emulator::run();
 }

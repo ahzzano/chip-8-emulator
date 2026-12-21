@@ -1,3 +1,5 @@
+use crate::cpu::instructions::Instruction;
+
 pub mod decoder;
 pub mod instructions;
 
@@ -74,6 +76,18 @@ impl CPU {
         Context {
             state: &mut self.state,
         }
+    }
+
+    pub fn fetch(&self) -> u16 {
+        self.state.pc
+    }
+
+    pub fn decode(&self, value: u16) -> Box<dyn Instruction> {
+        self.decoder.decode(value).unwrap()
+    }
+
+    pub fn execute(&mut self, instruction: Box<dyn Instruction>) {
+        instruction.execute(&mut self.context()).unwrap();
     }
 }
 
