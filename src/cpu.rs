@@ -101,7 +101,7 @@ impl CPU {
         Ok(u16::from_le_bytes([low, high]))
     }
 
-    pub fn load_rom(&mut self, file: &[u8]) -> Result<(), CPUError> {
+    pub fn load_program(&mut self, file: &[u8]) -> Result<(), CPUError> {
         let n = PROGRAM_START as usize;
         self.state.memory[n..n + file.len()].copy_from_slice(file);
         Ok(())

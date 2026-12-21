@@ -3,18 +3,19 @@ pub mod graphics;
 pub mod types;
 
 use std::{
+    env, fs, io, process,
     thread::sleep,
     time::{Duration, Instant},
 };
 
-use cpu::{CPU, CPUError, instructions::DecodeError};
+use cpu::{CPU, CPUError};
 
 use crate::graphics::Graphics;
 
 #[derive(Debug)]
 pub enum RunError {
-    Decode(DecodeError),
     Cpu(CPUError),
+    FileError(io::Error),
 }
 
 impl From<CPUError> for RunError {
@@ -35,8 +36,19 @@ pub fn run_frame(cpu: &mut CPU) -> Result<(), CPUError> {
 }
 
 pub fn run() -> Result<(), RunError> {
+    let args: Vec<String> = env::args().collect();
+    let file_path = match args.get(1) {
+        Some(path) => path,
+        None => {
+            eprintln!("Usage: {} <file_path>", args[0]);
+            process::exit(1);
+        }
+    };
+
+    let bytes: Vec<u8> = fs::read(file_path.as_str()).map_err(RunError::FileError)?;
+
     let mut cpu = cpu::CPU::new();
-    let _ = cpu.load_rom(&[0x12, 0x00]);
+    let _ = cpu.load_program(&bytes);
 
     let mut gfx = Graphics::new();
 
