@@ -1,7 +1,7 @@
 use std::ops::Add;
 
 use crate::{
-    cpu::{self, CPURegister, DISPLAY_HEIGHT, DISPLAY_WIDTH},
+    cpu::{self, CPU, CPUError, CPURegister, DISPLAY_HEIGHT, DISPLAY_WIDTH},
     types::Bitmap8,
 };
 
@@ -43,10 +43,50 @@ pub struct DrawInstruction {
     rows: u8,
 }
 
+pub struct JumpInstruction {
+    new_pc: u16,
+}
+
+pub struct SubroutineInstruction {
+    new_pc: u16,
+}
+
+pub struct ReturnInstruction;
+
 // Instruction Implementations
 impl Instruction for ClearScreenInstruction {
     fn execute(&self, ctx: &mut cpu::Context) -> Result<(), cpu::CPUError> {
         ctx.state.display = [[false; DISPLAY_WIDTH]; DISPLAY_HEIGHT];
+        Ok(())
+    }
+}
+
+// 2NNN => Push PC to Stack; PC = NNN;
+impl Instruction for SubroutineInstruction {
+    fn execute(&self, ctx: &mut cpu::Context) -> Result<(), cpu::CPUError> {
+        ctx.state.stack.push(ctx.state.pc);
+        ctx.state.pc = self.new_pc;
+        Ok(())
+    }
+}
+
+// 00EE => Pop PC from Stack; PC = popped
+impl Instruction for ReturnInstruction {
+    fn execute(&self, ctx: &mut cpu::Context) -> Result<(), cpu::CPUError> {
+        let popped = ctx.state.stack.pop();
+        if let Some(v) = popped {
+            ctx.state.pc = v;
+            Ok(())
+        } else {
+            Err(CPUError::StackUnderflow)
+        }
+    }
+}
+
+// 1NNN = PC = NNN
+impl Instruction for JumpInstruction {
+    fn execute(&self, ctx: &mut cpu::Context) -> Result<(), cpu::CPUError> {
+        ctx.state.pc = self.new_pc;
         Ok(())
     }
 }
@@ -176,6 +216,44 @@ impl TryFrom<u16> for SetIndexInstruction {
         Ok(SetIndexInstruction {
             value: value & 0x0FFF,
         })
+    }
+}
+
+impl TryFrom<u16> for JumpInstruction {
+    type Error = DecodeError;
+
+    fn try_from(value: u16) -> Result<Self, Self::Error> {
+        if value & 0xF000 != 0x1000 {
+            return Err(DecodeError::UnknownOpcode(value));
+        }
+        Ok(JumpInstruction {
+            new_pc: value & 0x0FFF,
+        })
+    }
+}
+
+impl TryFrom<u16> for SubroutineInstruction {
+    type Error = DecodeError;
+
+    fn try_from(value: u16) -> Result<Self, Self::Error> {
+        if value & 0xF000 != 0x2000 {
+            return Err(DecodeError::UnknownOpcode(value));
+        }
+        Ok(SubroutineInstruction {
+            new_pc: value & 0x0FFF,
+        })
+    }
+}
+
+impl TryFrom<u16> for ReturnInstruction {
+    type Error = DecodeError;
+
+    fn try_from(value: u16) -> Result<Self, Self::Error> {
+        if value == 0x00EE {
+            Ok(ReturnInstruction)
+        } else {
+            Err(DecodeError::UnknownOpcode(value))
+        }
     }
 }
 
@@ -401,5 +479,62 @@ mod tests {
         assert_eq!(draw.y_register.get(), 0xA);
         assert_eq!(draw.rows, 5);
         assert!(DrawInstruction::try_from(0xC1A5).is_err());
+    }
+
+    #[test]
+    fn jump_decodes_and_sets_pc() {
+        let jump = JumpInstruction::try_from(0x1234).unwrap();
+        assert_eq!(jump.new_pc, 0x234);
+        assert!(JumpInstruction::try_from(0x2234).is_err());
+
+        let mut cpu = cpu::CPU::new();
+        jump.execute(&mut cpu.context()).unwrap();
+        assert_eq!(cpu.context().state.pc, 0x234);
+    }
+
+    #[test]
+    fn subroutine_decodes_and_pushes_return_address() {
+        let call = SubroutineInstruction::try_from(0x2456).unwrap();
+        assert_eq!(call.new_pc, 0x456);
+        assert!(SubroutineInstruction::try_from(0x1456).is_err());
+
+        let mut cpu = cpu::CPU::new();
+        cpu.context().state.pc = 0x202;
+        call.execute(&mut cpu.context()).unwrap();
+        let state = cpu.context().state;
+        assert_eq!(state.pc, 0x456);
+        assert_eq!(state.stack, vec![0x202]);
+    }
+
+    #[test]
+    fn return_decodes_and_pops_pc() {
+        let ret = ReturnInstruction::try_from(0x00EE).unwrap();
+        assert!(ReturnInstruction::try_from(0x00E0).is_err());
+
+        let mut cpu = cpu::CPU::new();
+        cpu.context().state.stack.push(0x202);
+        ret.execute(&mut cpu.context()).unwrap();
+        let state = cpu.context().state;
+        assert_eq!(state.pc, 0x202);
+        assert!(state.stack.is_empty());
+    }
+
+    #[test]
+    fn return_on_empty_stack_is_underflow() {
+        let mut cpu = cpu::CPU::new();
+        let result = ReturnInstruction.execute(&mut cpu.context());
+        assert!(matches!(result, Err(cpu::CPUError::StackUnderflow)));
+    }
+
+    #[test]
+    fn call_then_return_restores_pc() {
+        let mut cpu = cpu::CPU::new();
+        cpu.context().state.pc = 0x202;
+        SubroutineInstruction::try_from(0x2456)
+            .unwrap()
+            .execute(&mut cpu.context())
+            .unwrap();
+        ReturnInstruction.execute(&mut cpu.context()).unwrap();
+        assert_eq!(cpu.context().state.pc, 0x202);
     }
 }
