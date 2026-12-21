@@ -125,6 +125,11 @@ impl CPU {
         }
     }
 
+    /// Read-only view of the CPU's state, for presentation.
+    pub fn state(&self) -> &CPUState {
+        &self.state
+    }
+
     fn fetch(&self) -> Result<u16, CPUError> {
         if self.state.pc as usize + 2 > MEMORY_SIZE {
             return Err(CPUError::PCOutOfBounds);
