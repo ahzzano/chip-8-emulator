@@ -1,4 +1,4 @@
-use std::{ops::Sub, sync::mpsc::Iter};
+use std::ops::Sub;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Bitmap8(u8);

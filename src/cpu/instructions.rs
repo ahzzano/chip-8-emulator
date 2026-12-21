@@ -1,7 +1,7 @@
 use std::ops::Add;
 
 use crate::{
-    cpu::{self, CPU, CPUError, CPURegister, DISPLAY_HEIGHT, DISPLAY_WIDTH},
+    cpu::{self, CPUError, CPURegister, DISPLAY_HEIGHT, DISPLAY_WIDTH},
     types::Bitmap8,
 };
 
@@ -134,7 +134,7 @@ impl Instruction for DrawInstruction {
 
             for (idx, value) in bitmap.into_iter().enumerate() {
                 let px = x.add(idx as u8) as usize;
-                let py = y.add(row as u8) as usize;
+                let py = y.add(row) as usize;
 
                 if px >= 64 || py >= 32 {
                     continue;
@@ -152,7 +152,7 @@ impl Instruction for DrawInstruction {
                     break;
                 }
             }
-            if y.add(row as u8) == 32 {
+            if y.add(row) == 32 {
                 break;
             }
         }
