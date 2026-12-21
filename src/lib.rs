@@ -52,9 +52,13 @@ pub fn run() -> Result<(), RunError> {
 
     let mut gfx = Graphics::new();
 
+    let mut halted = false;
     while !gfx.should_close() {
         let start = Instant::now();
-        run_frame(&mut cpu)?;
+        if !halted && let Err(e) = run_frame(&mut cpu) {
+            eprintln!("CPU halted: {e:?}");
+            halted = true;
+        }
         gfx.render(cpu.context());
         sleep(TICK.saturating_sub(start.elapsed()));
     }
