@@ -16,6 +16,7 @@ pub enum CPUError {
     StackUnderflow,
     DecoderError(DecodeError),
     PCOutOfBounds,
+    MemoryOutOfBounds,
     LoadError,
 }
 

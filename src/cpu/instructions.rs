@@ -68,10 +68,128 @@ pub struct SetRegisterFromDelayInstruction {
     target: CPURegister,
 }
 
+// Conditional Instruction
+pub enum Condition {
+    Equal,
+    NotEqual,
+}
+
+pub enum TargetComparison {
+    Immediate(u8),
+    Register(CPURegister),
+}
+
+pub struct ConditionalSkipInstruction {
+    condition: Condition,
+    reg_x: CPURegister,
+    y: TargetComparison,
+}
+
+pub enum ArithmeticOp {
+    Set,
+    Or,
+    And,
+    Xor,
+    Add,
+    XYSubtract,
+    YXSubtract,
+    RightShift,
+    LeftShift,
+}
+
+pub struct ArithmeticInstruction {
+    reg_x: CPURegister,
+    reg_y: CPURegister,
+    operation: ArithmeticOp,
+}
+
+pub enum MemoryOp {
+    Store,
+    Load,
+}
+
+pub struct MemoryInstruction {
+    operation: MemoryOp,
+    reg_x: CPURegister,
+}
+
 // Instruction Implementations
 impl Instruction for ClearScreenInstruction {
     fn execute(&self, ctx: &mut cpu::Context) -> Result<(), cpu::CPUError> {
         ctx.state.display = [[false; DISPLAY_WIDTH]; DISPLAY_HEIGHT];
+        Ok(())
+    }
+}
+
+// FX55 / FX65: store / load V0..=VX at I. I is left unchanged (modern behaviour;
+// COSMAC VIP incremented it).
+impl Instruction for MemoryInstruction {
+    fn execute(&self, ctx: &mut cpu::Context) -> Result<(), cpu::CPUError> {
+        let start = ctx.state.i as usize;
+        let end = start + self.reg_x.get() as usize + 1;
+        if end > ctx.state.memory.len() {
+            return Err(CPUError::MemoryOutOfBounds);
+        }
+        let regs = &mut ctx.state.v[..end - start];
+        let mem = &mut ctx.state.memory[start..end];
+        match self.operation {
+            MemoryOp::Store => mem.copy_from_slice(regs),
+            MemoryOp::Load => regs.copy_from_slice(mem),
+        }
+        Ok(())
+    }
+}
+
+// 8XY0-8XY7, 8XYE: ALU ops on VX/VY. VF is written last so it wins when X == F.
+// Shifts operate on VX in place (CHIP-48/SUPER-CHIP behaviour; COSMAC VIP used VY).
+impl Instruction for ArithmeticInstruction {
+    fn execute(&self, ctx: &mut cpu::Context) -> Result<(), cpu::CPUError> {
+        let v = &mut ctx.state.v;
+        let (xi, x, y) = (
+            self.reg_x.get() as usize,
+            v[self.reg_x.get() as usize],
+            v[self.reg_y.get() as usize],
+        );
+        let (result, flag) = match self.operation {
+            ArithmeticOp::Set => (y, None),
+            ArithmeticOp::Or => (x | y, None),
+            ArithmeticOp::And => (x & y, None),
+            ArithmeticOp::Xor => (x ^ y, None),
+            ArithmeticOp::Add => {
+                let (r, carry) = x.overflowing_add(y);
+                (r, Some(carry as u8))
+            }
+            ArithmeticOp::XYSubtract => (x.wrapping_sub(y), Some((x >= y) as u8)),
+            ArithmeticOp::YXSubtract => (y.wrapping_sub(x), Some((y >= x) as u8)),
+            ArithmeticOp::RightShift => (x >> 1, Some(x & 1)),
+            ArithmeticOp::LeftShift => (x << 1, Some(x >> 7)),
+        };
+        v[xi] = result;
+        if let Some(f) = flag {
+            v[0xF] = f;
+        }
+        Ok(())
+    }
+}
+
+// Conditionals
+impl Instruction for ConditionalSkipInstruction {
+    fn execute(&self, ctx: &mut cpu::Context) -> Result<(), cpu::CPUError> {
+        let x = ctx.state.v[self.reg_x.get() as usize];
+        let y = match self.y {
+            TargetComparison::Immediate(y) => y,
+            TargetComparison::Register(reg_y) => ctx.state.v[reg_y.get() as usize],
+        };
+
+        let result = match self.condition {
+            Condition::Equal => x == y,
+            Condition::NotEqual => x != y,
+        };
+
+        if result {
+            ctx.state.pc += 2;
+        }
+
         Ok(())
     }
 }
@@ -346,6 +464,77 @@ impl TryFrom<u16> for SetRegisterFromDelayInstruction {
         let target = CPURegister::new(((value >> 8) & 0xF) as u8)
             .map_err(|_| DecodeError::UnknownOpcode(value))?;
         Ok(SetRegisterFromDelayInstruction { target })
+    }
+}
+
+// 3XNN / 4XNN / 5XY0 / 9XY0: skip next instruction on VX ==/!= NN or VY
+impl TryFrom<u16> for ConditionalSkipInstruction {
+    type Error = DecodeError;
+
+    fn try_from(value: u16) -> Result<Self, Self::Error> {
+        let unknown = || DecodeError::UnknownOpcode(value);
+        let reg_x = CPURegister::new(((value >> 8) & 0xF) as u8).map_err(|_| unknown())?;
+        let reg_y = CPURegister::new(((value >> 4) & 0xF) as u8).map_err(|_| unknown())?;
+        let imm = TargetComparison::Immediate((value & 0xFF) as u8);
+        let (condition, y) = match (value >> 12, value & 0xF) {
+            (0x3, _) => (Condition::Equal, imm),
+            (0x4, _) => (Condition::NotEqual, imm),
+            (0x5, 0) => (Condition::Equal, TargetComparison::Register(reg_y)),
+            (0x9, 0) => (Condition::NotEqual, TargetComparison::Register(reg_y)),
+            _ => return Err(unknown()),
+        };
+        Ok(ConditionalSkipInstruction {
+            condition,
+            reg_x,
+            y,
+        })
+    }
+}
+
+// FX55 / FX65: register store / load
+impl TryFrom<u16> for MemoryInstruction {
+    type Error = DecodeError;
+
+    fn try_from(value: u16) -> Result<Self, Self::Error> {
+        let unknown = || DecodeError::UnknownOpcode(value);
+        let operation = match value & 0xF0FF {
+            0xF055 => MemoryOp::Store,
+            0xF065 => MemoryOp::Load,
+            _ => return Err(unknown()),
+        };
+        let reg_x = CPURegister::new(((value >> 8) & 0xF) as u8).map_err(|_| unknown())?;
+        Ok(MemoryInstruction { operation, reg_x })
+    }
+}
+
+// 8XYN: arithmetic / logic
+impl TryFrom<u16> for ArithmeticInstruction {
+    type Error = DecodeError;
+
+    fn try_from(value: u16) -> Result<Self, Self::Error> {
+        let unknown = || DecodeError::UnknownOpcode(value);
+        if value >> 12 != 0x8 {
+            return Err(unknown());
+        }
+        let operation = match value & 0xF {
+            0x0 => ArithmeticOp::Set,
+            0x1 => ArithmeticOp::Or,
+            0x2 => ArithmeticOp::And,
+            0x3 => ArithmeticOp::Xor,
+            0x4 => ArithmeticOp::Add,
+            0x5 => ArithmeticOp::XYSubtract,
+            0x6 => ArithmeticOp::RightShift,
+            0x7 => ArithmeticOp::YXSubtract,
+            0xE => ArithmeticOp::LeftShift,
+            _ => return Err(unknown()),
+        };
+        let reg_x = CPURegister::new(((value >> 8) & 0xF) as u8).map_err(|_| unknown())?;
+        let reg_y = CPURegister::new(((value >> 4) & 0xF) as u8).map_err(|_| unknown())?;
+        Ok(ArithmeticInstruction {
+            reg_x,
+            reg_y,
+            operation,
+        })
     }
 }
 
@@ -652,5 +841,125 @@ mod tests {
         cpu.context().state.delay_timer = 0x55;
         get.execute(&mut cpu.context()).unwrap();
         assert_eq!(cpu.context().state.v[0x2], 0x55);
+    }
+
+    #[test]
+    fn conditional_skip_decodes_and_executes() {
+        for (op, v1, v2, skips) in [
+            (0x3142, 0x42, 0, true),
+            (0x3142, 0x41, 0, false),
+            (0x4142, 0x41, 0, true),
+            (0x4142, 0x42, 0, false),
+            (0x5120, 7, 7, true),
+            (0x5120, 7, 8, false),
+            (0x9120, 7, 8, true),
+            (0x9120, 7, 7, false),
+        ] {
+            let skip = ConditionalSkipInstruction::try_from(op).unwrap();
+            let mut cpu = cpu::CPU::new();
+            let state = &mut *cpu.context().state;
+            state.v[1] = v1;
+            state.v[2] = v2;
+            let pc = state.pc;
+            skip.execute(&mut cpu.context()).unwrap();
+            assert_eq!(
+                cpu.context().state.pc,
+                pc + if skips { 2 } else { 0 },
+                "{op:#06X}"
+            );
+        }
+        assert!(ConditionalSkipInstruction::try_from(0x5121).is_err());
+        assert!(ConditionalSkipInstruction::try_from(0x9121).is_err());
+        assert!(ConditionalSkipInstruction::try_from(0x6142).is_err());
+    }
+
+    #[test]
+    fn arithmetic_decodes_and_executes() {
+        // (opcode, Vx, Vy, expected Vx, expected VF or None if untouched)
+        let cases: [(u16, u8, u8, u8, Option<u8>); 14] = [
+            (0x8120, 1, 2, 2, None),
+            (0x8121, 0b1100, 0b1010, 0b1110, None),
+            (0x8122, 0b1100, 0b1010, 0b1000, None),
+            (0x8123, 0b1100, 0b1010, 0b0110, None),
+            (0x8124, 200, 100, 44, Some(1)),
+            (0x8124, 1, 2, 3, Some(0)),
+            (0x8125, 5, 3, 2, Some(1)),
+            (0x8125, 3, 5, 254, Some(0)),
+            (0x8127, 3, 5, 2, Some(1)),
+            (0x8127, 5, 3, 254, Some(0)),
+            (0x8126, 0b101, 0, 0b10, Some(1)),
+            (0x8126, 0b100, 0, 0b10, Some(0)),
+            (0x812E, 0b1000_0001, 0, 0b10, Some(1)),
+            (0x812E, 0b0100_0001, 0, 0b1000_0010, Some(0)),
+        ];
+        for (op, x, y, want, vf) in cases {
+            let mut cpu = cpu::CPU::new();
+            let state = &mut *cpu.context().state;
+            state.v[1] = x;
+            state.v[2] = y;
+            state.v[0xF] = 0xAA;
+            ArithmeticInstruction::try_from(op)
+                .unwrap()
+                .execute(&mut cpu.context())
+                .unwrap();
+            let state = cpu.context().state;
+            assert_eq!(state.v[1], want, "{op:#06X}");
+            assert_eq!(state.v[0xF], vf.unwrap_or(0xAA), "{op:#06X} VF");
+        }
+        assert!(ArithmeticInstruction::try_from(0x8128).is_err());
+        assert!(ArithmeticInstruction::try_from(0x9120).is_err());
+    }
+
+    #[test]
+    fn arithmetic_flag_wins_when_x_is_vf() {
+        let mut cpu = cpu::CPU::new();
+        cpu.context().state.v[0xF] = 0xFF;
+        cpu.context().state.v[1] = 1;
+        ArithmeticInstruction::try_from(0x8F14)
+            .unwrap()
+            .execute(&mut cpu.context())
+            .unwrap();
+        assert_eq!(cpu.context().state.v[0xF], 1);
+    }
+
+    #[test]
+    fn memory_store_and_load() {
+        let mut cpu = cpu::CPU::new();
+        let state = &mut *cpu.context().state;
+        state.i = 0x300;
+        state.v[..4].copy_from_slice(&[1, 2, 3, 4]);
+        MemoryInstruction::try_from(0xF255)
+            .unwrap()
+            .execute(&mut cpu.context())
+            .unwrap();
+        let state = cpu.context().state;
+        // V0..=V2 stored, V3 not; I unchanged.
+        assert_eq!(state.memory[0x300..0x304], [1, 2, 3, 0]);
+        assert_eq!(state.i, 0x300);
+
+        state.v = [0; 16];
+        MemoryInstruction::try_from(0xF165)
+            .unwrap()
+            .execute(&mut cpu.context())
+            .unwrap();
+        assert_eq!(cpu.context().state.v[..3], [1, 2, 0]);
+    }
+
+    #[test]
+    fn memory_rejects_bad_opcodes_and_out_of_bounds() {
+        assert!(MemoryInstruction::try_from(0xF207).is_err());
+        assert!(MemoryInstruction::try_from(0xE255).is_err());
+
+        let mut cpu = cpu::CPU::new();
+        cpu.context().state.i = 0xFFF;
+        let r = MemoryInstruction::try_from(0xF155)
+            .unwrap()
+            .execute(&mut cpu.context());
+        assert!(matches!(r, Err(cpu::CPUError::MemoryOutOfBounds)));
+        // X = 0 at the last byte is still fine.
+        MemoryInstruction::try_from(0xF055)
+            .unwrap()
+            .execute(&mut cpu.context())
+            .unwrap();
     }
 }
