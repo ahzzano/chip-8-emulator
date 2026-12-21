@@ -1,4 +1,4 @@
-use crate::cpu::instructions::Instruction;
+use crate::cpu::instructions::{DecodeError, Instruction};
 
 pub mod decoder;
 pub mod instructions;
@@ -79,15 +79,18 @@ impl CPU {
     }
 
     pub fn fetch(&self) -> u16 {
-        self.state.pc
+        let high = self.state.memory[self.state.pc as usize];
+        let low = self.state.memory[(self.state.pc + 1) as usize];
+
+        u16::from_le_bytes([low, high])
     }
 
-    pub fn decode(&self, value: u16) -> Box<dyn Instruction> {
-        self.decoder.decode(value).unwrap()
+    pub fn decode(&self, value: u16) -> Result<Box<dyn Instruction>, DecodeError> {
+        self.decoder.decode(value)
     }
 
-    pub fn execute(&mut self, instruction: Box<dyn Instruction>) {
-        instruction.execute(&mut self.context()).unwrap();
+    pub fn execute(&mut self, instruction: Box<dyn Instruction>) -> Result<(), CPUError> {
+        instruction.execute(&mut self.context())
     }
 }
 

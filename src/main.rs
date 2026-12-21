@@ -1,5 +1,3 @@
-use chip_8_emulator;
-
-fn main() {
-    chip_8_emulator::run();
+fn main() -> Result<(), chip_8_emulator::RunError> {
+    chip_8_emulator::run()
 }
