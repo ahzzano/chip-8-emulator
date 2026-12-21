@@ -1,7 +1,7 @@
 use crate::cpu::instructions::{
     AddInstruction, ClearScreenInstruction, DecodeError, DecodeFn, DrawInstruction, Instruction,
-    JumpInstruction, ReturnInstruction, SetIndexInstruction, SetInstruction, SubroutineInstruction,
-    decode_as,
+    JumpInstruction, ReturnInstruction, SetIndexInstruction, SetInstruction,
+    SetRegisterFromDelayInstruction, SetTimerInstruction, SubroutineInstruction, decode_as,
 };
 
 pub struct Decoder {
@@ -33,7 +33,28 @@ impl Default for Decoder {
                 decode_as::<JumpInstruction>,
                 decode_as::<SubroutineInstruction>,
                 decode_as::<ReturnInstruction>,
+                decode_as::<SetTimerInstruction>,
+                decode_as::<SetRegisterFromDelayInstruction>,
             ],
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// One representative opcode per instruction. Add a row when you add an instruction.
+    #[test]
+    fn default_decoder_knows_every_instruction() {
+        let decoder = Decoder::default();
+        for op in [
+            0x00E0, 0x00EE, 0x1234, 0x2234, 0x6A42, 0x7A42, 0xA123, 0xD123, 0xF307, 0xF315, 0xF318,
+        ] {
+            assert!(
+                decoder.decode(op).is_ok(),
+                "opcode {op:#06X} not registered"
+            );
         }
     }
 }
