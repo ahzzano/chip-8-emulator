@@ -28,6 +28,13 @@ const FONT: [u8; 16 * FONT_GLYPH_SIZE] = [
     0xF0, 0x80, 0xF0, 0x80, 0x80, // F
 ];
 
+fn clock_seed() -> u32 {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.subsec_nanos());
+    nanos | 1
+}
+
 pub const MEMORY_SIZE: usize = 4096;
 pub const DISPLAY_WIDTH: usize = 64;
 pub const DISPLAY_HEIGHT: usize = 32;
@@ -74,6 +81,8 @@ pub struct CPUState {
     pub memory: [u8; MEMORY_SIZE],
     pub delay_timer: u8,
     pub sound_timer: u8,
+    /// xorshift32 state for CXNN; must never be 0.
+    pub rng: u32,
     /// Row-major, `true` = pixel on.
     pub display: [[bool; DISPLAY_WIDTH]; DISPLAY_HEIGHT],
 }
@@ -102,6 +111,7 @@ impl CPU {
                 v: [0; 16],
                 delay_timer: 0,
                 sound_timer: 0,
+                rng: clock_seed(),
                 memory,
                 display: [[false; DISPLAY_WIDTH]; DISPLAY_HEIGHT],
             },
