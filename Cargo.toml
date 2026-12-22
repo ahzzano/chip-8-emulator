@@ -4,7 +4,8 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-raylib = "6.0.0"
+raylib = { version = "6.0.0", features = ["SUPPORT_IMAGE_GENERATION"] }
+rfd = "0.18.0"
 
 
 [lints.clippy]

@@ -1,10 +1,11 @@
 pub mod backend;
 pub mod cpu;
-pub mod input;
 pub mod types;
 
 use std::{
-    env, fs, io, process,
+    env, fs, io,
+    path::PathBuf,
+    process,
     thread::sleep,
     time::{Duration, Instant},
 };
@@ -38,14 +39,20 @@ impl Emulator<RaylibBackend> {
     pub fn new() -> Result<Self, RunError> {
         let args: Vec<String> = env::args().collect();
         let file_path = match args.get(1) {
-            Some(path) => path,
-            None => {
-                eprintln!("Usage: {} <file_path>", args[0]);
-                process::exit(1);
-            }
+            Some(path) => PathBuf::from(path),
+            None => match rfd::FileDialog::new()
+                .set_title("Select a CHIP-8 ROM")
+                .pick_file()
+            {
+                Some(path) => path,
+                None => {
+                    eprintln!("No ROM selected. Usage: {} <file_path>", args[0]);
+                    process::exit(1);
+                }
+            },
         };
 
-        let bytes: Vec<u8> = fs::read(file_path.as_str()).map_err(RunError::FileError)?;
+        let bytes: Vec<u8> = fs::read(&file_path).map_err(RunError::FileError)?;
 
         let mut cpu = cpu::CPU::new();
         let _ = cpu.load_program(&bytes);
@@ -79,6 +86,7 @@ impl<B: Backend> Emulator<B> {
                 eprintln!("CPU halted: {e:?}");
                 halted = true;
             }
+
             self.backend.render(self.cpu.state());
             sleep(self.tick.saturating_sub(start.elapsed()));
         }

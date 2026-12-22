@@ -3,15 +3,15 @@ use ::raylib::{
     drawing::RaylibDraw,
     ffi::{Color, KeyboardKey},
 };
+use raylib::prelude::*;
 
 use super::{Graphics, Input};
 use crate::{backend::Keypad, cpu::CPUState};
 
-const PIXEL_SIZE: i32 = 10;
-
 pub struct RaylibBackend {
     rl: RaylibHandle,
     thread: RaylibThread,
+    texture: RenderTexture2D,
 }
 
 impl Default for RaylibBackend {
@@ -22,11 +22,19 @@ impl Default for RaylibBackend {
 
 impl RaylibBackend {
     pub fn new() -> Self {
-        let (rl, thread) = ::raylib::init()
+        let (mut rl, thread) = ::raylib::init()
             .size(640, 480)
             .title("Chip-8 Emulator")
             .build();
-        RaylibBackend { rl, thread }
+        let texture = rl
+            .load_render_texture(&thread, 64, 32)
+            .expect("Failed to create render texture");
+
+        RaylibBackend {
+            rl,
+            thread,
+            texture,
+        }
     }
 }
 
@@ -34,20 +42,16 @@ impl Graphics for RaylibBackend {
     fn render(&mut self, state: &CPUState) {
         let mut d = self.rl.begin_drawing(&self.thread);
         d.clear_background(Color::BLACK);
+        let copy: Vec<[u8; 4]> = state
+            .display
+            .iter()
+            .flatten()
+            .map(|v| if *v { Color::WHITE } else { Color::BLACK })
+            .map(|p| [p.r, p.g, p.b, p.a])
+            .collect();
 
-        for (y, row) in state.display.iter().enumerate() {
-            for (x, &lit) in row.iter().enumerate() {
-                if lit {
-                    d.draw_rectangle(
-                        x as i32 * PIXEL_SIZE,
-                        y as i32 * PIXEL_SIZE,
-                        PIXEL_SIZE,
-                        PIXEL_SIZE,
-                        Color::WHITE,
-                    );
-                }
-            }
-        }
+        let _ = self.texture.update_texture(copy.as_flattened());
+        d.draw_texture_ex(&self.texture, Vector2::ZERO, 0.0, 10.0, Color::WHITE);
     }
 }
 

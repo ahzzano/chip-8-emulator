@@ -78,6 +78,7 @@ pub struct CPUState {
     pub pc: u16,
     pub i: u16,
     pub v: [u8; 16],
+    pub blocked: bool,
     pub memory: [u8; MEMORY_SIZE],
     pub delay_timer: u8,
     pub sound_timer: u8,
@@ -115,6 +116,7 @@ impl CPU {
             state: CPUState {
                 stack: Vec::new(),
                 pc: PROGRAM_START,
+                blocked: false,
                 i: 0,
                 v: [0; 16],
                 delay_timer: 0,
@@ -272,7 +274,9 @@ mod tests {
 
     #[test]
     fn frame_error_propagates_and_skips_timer_tick() {
-        let mut cpu = CPU::new(); // blank memory: 0x0000 is not a valid opcode
+        let mut cpu = CPU::new();
+        let pc = cpu.state.pc as usize;
+        cpu.state.memory[pc..pc + 2].copy_from_slice(&[0xFF, 0xFF]); // 0xFFFF is not a valid opcode
         cpu.state.delay_timer = 5;
         cpu.state.sound_timer = 5;
         assert!(run_frame(&mut cpu).is_err());

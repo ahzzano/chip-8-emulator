@@ -1,8 +1,15 @@
 use crate::cpu::CPUError;
 
-#[derive(Debug)]
 pub enum DecodeError {
     UnknownOpcode(u16),
+}
+
+impl std::fmt::Debug for DecodeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::UnknownOpcode(op) => write!(f, "UnknownOpcode({op:#06X})"),
+        }
+    }
 }
 
 impl From<DecodeError> for CPUError {
@@ -34,6 +41,7 @@ mod draw;
 mod font;
 mod input;
 mod jump;
+mod jump_offset;
 mod memory;
 mod random;
 mod return_;
@@ -42,6 +50,7 @@ mod set_index;
 mod set_register_from_delay;
 mod set_timer;
 mod subroutine;
+mod sys;
 
 pub use add::AddInstruction;
 pub use add_index::AddIndexInstruction;
@@ -53,6 +62,7 @@ pub use draw::DrawInstruction;
 pub use font::FontInstruction;
 pub use input::SkipIfKeyInstruction;
 pub use jump::JumpInstruction;
+pub use jump_offset::JumpOffsetInstruction;
 pub use memory::{MemoryInstruction, MemoryOp};
 pub use random::RandomInstruction;
 pub use return_::ReturnInstruction;
@@ -61,3 +71,4 @@ pub use set_index::SetIndexInstruction;
 pub use set_register_from_delay::SetRegisterFromDelayInstruction;
 pub use set_timer::SetTimerInstruction;
 pub use subroutine::SubroutineInstruction;
+pub use sys::SysInstruction;
